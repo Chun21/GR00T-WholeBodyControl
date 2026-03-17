@@ -30,10 +30,10 @@ ONNX_RUNTIME_PATHS=(
 )
 
 ONNX_FOUND=false
-for path in "${ONNX_RUNTIME_PATHS[@]}"; do
-    if [ -d "$path" ]; then
-        export onnxruntime_DIR="$path/lib/cmake/onnxruntime"
-        echo "✅ ONNX Runtime found at: $path"
+for onnx_path in "${ONNX_RUNTIME_PATHS[@]}"; do
+    if [ -d "$onnx_path" ]; then
+        export onnxruntime_DIR="$onnx_path/lib/cmake/onnxruntime"
+        echo "✅ ONNX Runtime found at: $onnx_path"
         ONNX_FOUND=true
         break
     fi
@@ -133,7 +133,14 @@ for install_path in "${ROS2_INSTALL_PATHS[@]}"; do
     fi
     
     for distro in "${ROS2_DISTROS[@]}"; do
-        ros2_setup_file="$install_path/$distro/setup.bash"
+        if [ -n "$ZSH_VERSION" ]; then
+            ros2_setup_file="$install_path/$distro/setup.sh"
+        else
+            ros2_setup_file="$install_path/$distro/setup.bash"
+        fi
+        if [ ! -f "$ros2_setup_file" ] && [ -f "$install_path/$distro/setup.bash" ]; then
+            ros2_setup_file="$install_path/$distro/setup.bash"
+        fi
         if [ -f "$ros2_setup_file" ]; then
             source "$ros2_setup_file"
             export RMW_IMPLEMENTATION=rmw_fastrtps_cpp
@@ -344,4 +351,3 @@ echo ""
 if [ -n "$BASH_VERSION" ]; then
     export PS1="(g1_deploy) $PS1"
 fi
-

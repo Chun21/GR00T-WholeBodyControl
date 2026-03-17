@@ -31,18 +31,16 @@ import time
 
 import msgpack
 import numpy as np
-from scipy.spatial.transform import Rotation as R, Rotation as sRot
+from scipy.spatial.transform import Rotation as sRot
 import torch
 import zmq
 
+from gear_sonic.utils.teleop.human_pose_pipeline import (
+    compute_from_body_poses,
+    extract_g1_wrist_joint_pos,
+)
 from gear_sonic.utils.teleop.zmq.zmq_poller import ZMQPoller
-from gear_sonic.trl.utils.rotation_conversion import decompose_rotation_aa
 from gear_sonic.trl.utils.torch_transform import (
-    angle_axis_to_quaternion,
-    compute_human_joints,
-    quat_apply,
-    quat_inv,
-    quaternion_to_angle_axis,
     quaternion_to_rotation_matrix,
 )
 
@@ -63,13 +61,6 @@ except ImportError:
     def pack_pose_message(*args, **kwargs) -> bytes:
         raise RuntimeError("pack_pose_message unavailable")
 
-
-try:
-    from gear_sonic.isaac_utils.rotations import remove_smpl_base_rot, smpl_root_ytoz_up
-except ImportError:
-    print("Warning: gear_sonic.isaac_utils.rotations not available.")
-    remove_smpl_base_rot = None
-    smpl_root_ytoz_up = None
 
 try:
     import xrobotoolkit_sdk as xrt
@@ -446,48 +437,6 @@ def run_vr3pt_realtime_visualizer(update_hz: int = 10):
         visualizer.close()
 
 
-def process_smpl_joints(body_pose, global_orient, transl):
-    """Process SMPL parameters to compute local joints.
-
-    Args:
-        body_pose: Body pose tensor, shape (T, 69)
-        global_orient: Global orientation tensor, shape (T, 3)
-        transl: Translation tensor, shape (T, 3)
-
-    Returns:
-        Dictionary with processed joints and parameters
-    """
-    # Convert global_orient to quaternion and apply transformations (robust if utils missing)
-    global_orient_quat = angle_axis_to_quaternion(global_orient)
-    if smpl_root_ytoz_up is not None:
-        global_orient_quat = smpl_root_ytoz_up(global_orient_quat)
-    global_orient_new = quaternion_to_angle_axis(global_orient_quat)
-
-    # Compute joints and vertices using SMPL model (single forward pass)
-    joints = compute_human_joints(
-        body_pose=body_pose[..., :63],
-        global_orient=global_orient_new,
-    )  # (*, 24, 3)
-
-    # Apply base rotation removal and compute local joints
-    if remove_smpl_base_rot is not None:
-        global_orient_quat = remove_smpl_base_rot(global_orient_quat, w_last=False)
-
-    global_orient_quat_inv = quat_inv(global_orient_quat).unsqueeze(1).repeat(1, joints.shape[1], 1)
-    smpl_joints_local = quat_apply(global_orient_quat_inv, joints)
-    global_orient_mat = quaternion_to_rotation_matrix(global_orient_quat)
-    global_orient_6d = global_orient_mat[..., :2].reshape(1, 6)
-
-    return {
-        "smpl_pose": body_pose,
-        "joints": joints,
-        "smpl_joints_local": smpl_joints_local,
-        "global_orient_quat": global_orient_quat,
-        "global_orient_6d": global_orient_6d,
-        "adjusted_transl": transl,
-    }
-
-
 def generate_finger_data(hand: str, trigger: float, grip: float) -> np.ndarray:
     """
     Generate finger position data from Pico controller button states.
@@ -555,34 +504,6 @@ class YawAccumulator:
             self.yaw_angle_rad += self.dyaw
             self.heading = [np.cos(self.yaw_angle_rad), np.sin(self.yaw_angle_rad), 0.0]
         return self.heading
-
-
-def compute_from_body_poses(parent_indices: list, device, body_poses_np: np.ndarray):
-    """
-    Compute local joints and body orientation from provided body_poses_np.
-    """
-    positions = body_poses_np[:, :3]
-    global_quats = body_poses_np[:, [6, 3, 4, 5]]
-
-    # Convert to local rotations
-    global_rots = sRot.from_quat(global_quats, scalar_first=True)
-    global_rots = global_rots * sRot.from_euler("y", 180, degrees=True)
-
-    local_rots = []
-    for i in range(24):
-        if parent_indices[i] == -1:
-            local_rots.append(global_rots[i])
-        else:
-            local_rot = global_rots[parent_indices[i]].inv() * global_rots[i]
-            local_rots.append(local_rot)
-
-    pose_aa = np.array([rot.as_rotvec() for rot in local_rots])
-
-    body_pose = torch.from_numpy(pose_aa[1:].flatten()).float().to(device).unsqueeze(0)
-    global_orient = torch.from_numpy(pose_aa[0]).float().to(device).unsqueeze(0)
-    transl = torch.from_numpy(positions[0]).float().to(device).unsqueeze(0)
-
-    return process_smpl_joints(body_pose, global_orient, transl)
 
 
 # def compute_latest_frame(parent_indices: list, device) -> tuple[np.ndarray, np.ndarray]:
@@ -1343,64 +1264,7 @@ class PoseStreamer:
         N = len(self.frame_buffer["frame_index"])
 
         ##### From @Jiefeng for directly setting the joint position ######
-        joint_pos = np.zeros(29)
-        body_pose = use_pose.reshape(-1, 21, 3)
-
-        SMPL_L_ELBOW_IDX = 17
-        SMPL_L_WRIST_IDX = 19
-        SMPL_R_ELBOW_IDX = 18
-        SMPL_R_WRIST_IDX = 20
-
-        # G1_L_ELBOW_IDX = 0
-        G1_L_WRIST_ROLL_IDX = 23
-        G1_L_WRIST_PITCH_IDX = 25
-        G1_L_WRIST_YAW_IDX = 27
-
-        # G1_R_ELBOW_IDX = 0
-        G1_R_WRIST_ROLL_IDX = 24  # Done
-        G1_R_WRIST_PITCH_IDX = 26
-        G1_R_WRIST_YAW_IDX = 28
-        smpl_l_elbow_aa = body_pose[:, SMPL_L_ELBOW_IDX]
-        smpl_l_wrist_aa = body_pose[:, SMPL_L_WRIST_IDX]
-        smpl_r_elbow_aa = body_pose[:, SMPL_R_ELBOW_IDX]
-        smpl_r_wrist_aa = body_pose[:, SMPL_R_WRIST_IDX]
-
-        g1_l_elbow_axis = np.array([0, 1, 0])
-        g1_l_elbow_q_twist, g1_l_elbow_q_swing = decompose_rotation_aa(
-            smpl_l_elbow_aa, g1_l_elbow_axis
-        )
-
-        g1_r_elbow_axis = np.array([0, 1, 0])
-        g1_r_elbow_q_twist, g1_r_elbow_q_swing = decompose_rotation_aa(
-            smpl_r_elbow_aa, g1_r_elbow_axis
-        )
-
-        # Move elbow roll/yaw into wrist while preserving wrist pitch from SMPL
-        l_elbow_swing_euler = R.from_quat(g1_l_elbow_q_swing[:, [1, 2, 3, 0]]).as_euler(
-            "XYZ", degrees=False
-        )
-        r_elbow_swing_euler = R.from_quat(g1_r_elbow_q_swing[:, [1, 2, 3, 0]]).as_euler(
-            "XYZ", degrees=False
-        )
-
-        l_wrist_euler = R.from_rotvec(smpl_l_wrist_aa).as_euler("XYZ", degrees=False)
-        r_wrist_euler = R.from_rotvec(smpl_r_wrist_aa).as_euler("XYZ", degrees=False)
-
-        g1_l_wrist_roll = l_elbow_swing_euler[:, 0] + l_wrist_euler[:, 0]
-        g1_l_wrist_pitch = -l_wrist_euler[:, 1]
-        g1_l_wrist_yaw = l_elbow_swing_euler[:, 2] + l_wrist_euler[:, 2]
-
-        g1_r_wrist_roll = -(r_elbow_swing_euler[:, 0] + r_wrist_euler[:, 0])
-        g1_r_wrist_pitch = -r_wrist_euler[:, 1]
-        g1_r_wrist_yaw = r_elbow_swing_euler[:, 2] + r_wrist_euler[:, 2]
-
-        joint_pos[G1_L_WRIST_ROLL_IDX] = g1_l_wrist_roll[0]
-        joint_pos[G1_L_WRIST_PITCH_IDX] = -g1_l_wrist_pitch[0]
-        joint_pos[G1_L_WRIST_YAW_IDX] = g1_l_wrist_yaw[0]
-
-        joint_pos[G1_R_WRIST_ROLL_IDX] = g1_r_wrist_roll[0]
-        joint_pos[G1_R_WRIST_PITCH_IDX] = g1_r_wrist_pitch[0]
-        joint_pos[G1_R_WRIST_YAW_IDX] = g1_r_wrist_yaw[0]
+        joint_pos = extract_g1_wrist_joint_pos(use_pose)
 
         # Process SMPL pose to get calibrated 3-point VR pose and update visualization
         # Pass SMPL local joints for optional body visualization in the VR3Pt viewer

@@ -192,3 +192,7 @@ uv.lock
 xrobotoolkit_sdk.cpython-*-*-*.so
 teleop_vids/
 *.code-workspace
+
+# Local development artifacts
+tests/
+docs/plans/

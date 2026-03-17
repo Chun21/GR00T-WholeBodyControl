@@ -1,0 +1,89 @@
+skeleton_name: gyh2
+skeleton_id: 2
+root_segment: Hips
+unit_scale: 0.001
+
+world_transform:
+  rotation:
+    - [1.0, 0.0, 0.0]
+    - [0.0, 0.0, -1.0]
+    - [0.0, 1.0, 0.0]
+  translation: [0.0, 0.0, 0.0]
+
+segment_ids:
+  Hips: 1
+  Spine: 2
+  Spine1: 3
+  Spine2: 4
+  Spine3: 5
+  LeftShoulder: 6
+  LeftArm: 7
+  LeftForeArm: 8
+  LeftHand: 9
+  RightShoulder: 10
+  RightArm: 11
+  RightForeArm: 12
+  RightHand: 13
+  Neck: 14
+  Head: 15
+  LeftUpLeg: 16
+  LeftLeg: 17
+  LeftFoot: 18
+  LeftToeBase: 19
+  RightUpLeg: 20
+  RightLeg: 21
+  RightFoot: 22
+  RightToeBase: 23
+
+joint_map:
+  "0": Hips
+  "1": LeftUpLeg
+  "2": RightUpLeg
+  "3": Spine
+  "4": LeftLeg
+  "5": RightLeg
+  "6": Spine1
+  "7": LeftFoot
+  "8": RightFoot
+  "9": Spine3
+  "10": LeftToeBase
+  "11": RightToeBase
+  "12": Neck
+  "13": LeftShoulder
+  "14": RightShoulder
+  "15": Head
+  "16": LeftArm
+  "17": RightArm
+  "18": LeftForeArm
+  "19": RightForeArm
+  "20": LeftHand
+  "21": RightHand
+  "22": LeftHand
+  "23": RightHand
+
+required_segments:
+  - Hips
+  - Spine
+  - Spine1
+  - Spine3
+  - Neck
+  - Head
+  - LeftUpLeg
+  - LeftLeg
+  - LeftFoot
+  - LeftToeBase
+  - RightUpLeg
+  - RightLeg
+  - RightFoot
+  - RightToeBase
+  - LeftShoulder
+  - LeftArm
+  - LeftForeArm
+  - LeftHand
+  - RightShoulder
+  - RightArm
+  - RightForeArm
+  - RightHand
+
+joint_quat_offset:
+  Hips: [0.0, 0.0, 0.0, 1.0]
